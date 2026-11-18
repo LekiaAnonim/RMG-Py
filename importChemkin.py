@@ -4779,12 +4779,21 @@ $('#copied_count').html("("+json.copied+")");
         return serve_file(os.path.join(self.output_path, 'RMG-Py-kinetics-library', 'dictionary.txt'),
                           content_type='application/octet-stream')
 
+    NAME_COLOURS = ("<p class='legend'>Library names: <span class='goodmatch'>green</span> = the "
+                    "library has the same thermo under the same name as this species; "
+                    "<span class='badmatch'>red</span> = the same thermo under another name. Hold "
+                    "the pointer on a name to see the library's name.</p>")
+
     @cherrypy.expose
     def autoconfirm_html(self):
         """Make (hopefully) non-controversial matches automatically"""
         output = [
             self.html_head(),
-            '<h1>Autoconfirm suggestions</h1><table style="width:500px">',
+            '<h1>Autoconfirm suggestions</h1>',
+            self.NAME_COLOURS,
+            '<p class="legend">Reactions matched: CHEMKIN reactions of the species that an RMG '
+            'reaction of the candidate matches, out of all its CHEMKIN reactions.</p>',
+            '<table style="width:500px">',
             '<tr><th>Label</th>',
             '<th>Reactions matched</th>'
             '<th>Thermo matches</th>',
@@ -4793,7 +4802,15 @@ $('#copied_count').html("("+json.copied+")");
             '</tr>'
             ]
         votes = self.votes.copy()
+        # A confirmed species keeps its votes until the main loop processes it: leave it out
+        waiting = {item[0] for item in self.manual_matches_to_process}
+        done = set(self.identified_labels) | waiting
+        if waiting:
+            output.insert(2, '<p class="legend">Confirmed, waiting to be processed: {}.</p>'.format(
+                html.escape(', '.join(sorted(waiting)))))
         for chemkin_label in sorted(votes.keys(), key=lambda label:len(votes[label])):
+            if chemkin_label in done:
+                continue
             possible_matches = votes[chemkin_label]
             output.append('\n<tr><td>{}</td>'.format(chemkin_label))
             if len(possible_matches) != 1:
@@ -4804,8 +4821,11 @@ $('#copied_count').html("("+json.copied+")");
             chemkin_reactions = self.chemkin_reactions_dict[chemkin_label]
             for matching_species, voting_reactions in possible_matches.items():
                 pass  # we know at this point there is only one item
-            fraction_matched = float(len(voting_reactions)) / len(chemkin_reactions)
-            output.append('<td>{} of {} = {:.0f}%</td>'.format(len(voting_reactions), len(chemkin_reactions), fraction_matched * 100))
+            # A CHEMKIN reaction can match several RMG reactions; count it once (it was counted
+            # once per pair, so 150 of 138 = 109% for C2H3 in ANL-Brown)
+            matched = len({chemkin_reaction for chemkin_reaction, _ in voting_reactions})
+            fraction_matched = float(matched) / len(chemkin_reactions)
+            output.append('<td>{} of {} = {:.0f}%</td>'.format(matched, len(chemkin_reactions), fraction_matched * 100))
             if fraction_matched < 0.5:
                 auto_confirm = False
             try:
@@ -4876,6 +4896,7 @@ $('#copied_count').html("("+json.copied+")");
                 rmg_controversy[matching_species] = rmg_controversy.get(matching_species, 0) + len(voting_reactions)
         output = [self.html_head()]
         output.append("<h1>Votes Tables</h1>")
+        output.append(self.NAME_COLOURS)
         for chemkin_label in sorted(chemkin_controversy.keys(), key=lambda label:-chemkin_controversy[label]):
             output.append("<hr id='{0}' />".format(chemkin_label))
             if chemkin_label in labels_waiting_to_process:
@@ -5123,6 +5144,7 @@ $('#copied_count').html("("+json.copied+")");
                 rmg_controversy[matching_species] = rmg_controversy.get(matching_species, 0) + len(voting_reactions)
         output = [self.html_head()]
         output.append("<h1>Votes</h1>")
+        output.append(self.NAME_COLOURS)
         for chemkin_label in sorted(chemkin_controversy.keys(), key=lambda label:-chemkin_controversy[label]):
             output.append("<hr id='{0}' />".format(chemkin_label))
             if chemkin_label in labels_waiting_to_process:
@@ -5534,6 +5556,9 @@ function update_stats() {
             $('#unprocessed').html(json.unprocessed+json.processed).width(100*json.unprocessed/total+'%');
             $('#tentative').html(json.unprocessed+json.processed+json.tentative).width(100*json.tentative/total+'%');
             $('#unidentified').html(total).width(100*json.unidentified/total+'%');
+            $('#progress-words').html(json.processed + ' processed, ' + json.unprocessed
+                + ' confirmed but not yet processed, ' + json.tentative + ' tentative, '
+                + json.unidentified + ' unidentified, of ' + total + ' species. The bar adds them up from the left.');
             also_update(json); // any other update scripts for specific pages
             if ((json.processed>last_alert) && (json.unprocessed==0) && (progress_updates > 0)) {
                 $("title").text("Input needed! Please confirm a match.");
@@ -5568,6 +5593,7 @@ td.tentative {border-left: 5px solid orange;}
 td.unknown {border-left: 5px solid red;}
 h1, h2 {font-family: Helvetica, sans-serif;}
 td.centered {text-align: center;}
+.legend {font-family: Helvetica, sans-serif; font-size: 90%; color: #444; margin: 0.3em 0;}
 </style>
 <title>""" + name + """</title>
 </head>
@@ -5575,14 +5601,15 @@ td.centered {text-align: center;}
 <body>
 <div style="position: fixed; width: 100%; ">
     <table width=98% style="table-layout:fixed;"><tr>
-        <td class="bar" id="processed"></td>
-        <td class="bar" id="unprocessed"></td>
-        <td class="bar" id="tentative"></td>
-        <td class="bar" id="unidentified"></td>
+        <td class="bar" id="processed" title="Processed: identified, and its reactions made and checked"></td>
+        <td class="bar" id="unprocessed" title="Processed + confirmed but not yet processed"></td>
+        <td class="bar" id="tentative" title="... + tentative: proposed matches waiting for a confirmation"></td>
+        <td class="bar" id="unidentified" title="... + unidentified: all the species"></td>
     </tr>
     </table>
+    <div id="progress-words" class="legend" style="background-color: white; padding: 0 0.5em;"></div>
 </div>
-<div style="height: 1em; padding-top: 0.5em;"><br>
+<div style="height: 2.2em; padding-top: 0.5em;"><br>
 <script language="JavaScript">
 document.write('<a href="//' + window.location.hostname + '/importer/" >Dashboard</a> > ' );
 </script>
