@@ -351,6 +351,57 @@ def one_line(text):
     return ' '.join(str(text).split())
 
 
+def repository_root(path):
+    """
+    The top folder of the git work tree that holds `path`, or None if it is not in one. A clone
+    of RMG-models has a .git folder there; a draft (a git worktree of RMG-models) has a .git file.
+    """
+    directory = os.path.abspath(path)
+    if not os.path.isdir(directory):
+        directory = os.path.dirname(directory)
+    while True:
+        if os.path.exists(os.path.join(directory, '.git')):
+            return directory
+        parent = os.path.dirname(directory)
+        if parent == directory:
+            return None
+        directory = parent
+
+
+def path_in_repository(path):
+    """
+    The path of `path` from the top of its RMG-models work tree, for example
+    "CombFlame2025_ThinK_1.0/ThInK_1_0_Therm.txt", or None if it is not in a work tree. It is
+    the same in the read copy and in every draft, so a new draft does not change the libraries'
+    names and comments.
+    """
+    path = os.path.abspath(path)
+    root = repository_root(path)
+    if root is None or root == path:
+        return None
+    return os.path.relpath(path, root).replace(os.sep, '/')
+
+
+def model_name_from_path(location):
+    """
+    The name of the model whose species or reactions file is at `location`: its folder's path
+    from the top of the RMG-models work tree, for example "PCI2019/555-Sun". A draft at
+    RMG-models-drafts/13-CombFlame2025_ThinK_1.0/ gives "CombFlame2025_ThinK_1.0", not
+    "drafts/13-CombFlame2025_ThinK_1.0/CombFlame2025_ThinK_1.0". Outside a work tree, the part
+    of the folder's path after "RMG-models/".
+    """
+    folder = os.path.dirname(os.path.abspath(location))
+    name = path_in_repository(folder)
+    if name is not None:
+        return name
+    name = folder
+    try:
+        name = name[(name.index('RMG-models') + 11):]
+    except ValueError:
+        pass
+    return name
+
+
 def append_line(path, line):
     """
     Add `line` (with its line break) at the end of the file at `path`. If the file does not end
@@ -729,14 +780,8 @@ class ModelMatcher():
 
 
         # Determine what to call this model, based on its path
-        location = os.path.abspath(self.args.reactions or self.args.species)
-        name = os.path.split(location)[0]
-        try:
-            name = name[(name.index('RMG-models') + 11):]
-        except ValueError:
-            pass
-        self.name = name
-        "The name of the model (based on its source path)"
+        self.name = model_name_from_path(self.args.reactions or self.args.species)
+        "The name of the model (its folder's path in RMG-models)"
 
         # Generate unique job ID from input files
         job_identifier = f"{args.species or ''}{args.reactions or ''}{args.thermo or ''}"
@@ -2595,7 +2640,7 @@ class ModelMatcher():
         entry = Entry()
         entry.index = len(self.identified_labels)
         entry.label = chemkin_label
-        source = os.path.join(self.name, self.args.thermo)
+        source = path_in_repository(self.args.thermo) or os.path.join(self.name, self.args.thermo)
 
         # Look for the lowest energy resonance isomer that isn't aromatic,
         # because saving aromatic adjacency lists can cause problems downstream.
@@ -3243,7 +3288,7 @@ class ModelMatcher():
             label=thermo_file.replace('"', ''),
             name=self.name,
             solvent=None,
-            short_desc=os.path.abspath(thermo_file).replace('"', ''),
+            short_desc=(path_in_repository(thermo_file) or os.path.abspath(thermo_file)).replace('"', ''),
             long_desc=source.strip(),
             )
 
@@ -3251,7 +3296,7 @@ class ModelMatcher():
             label=reactions_file.replace('"', ''),
             name=self.name,
             solvent=None,
-            short_desc=os.path.abspath(reactions_file).replace('"', ''),
+            short_desc=(path_in_repository(reactions_file) or os.path.abspath(reactions_file)).replace('"', ''),
             long_desc=source.strip(),
             )
 
