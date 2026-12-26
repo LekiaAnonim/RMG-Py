@@ -5593,8 +5593,11 @@ function also_update(json) {
  }
 var last_alert = """ + str(min(len(self.identified_labels) - len(self.identified_unprocessed_labels), 5)) + """;
 var progress_updates = 0;
+var importer_port = """ + str(self.args.port) + """;
+var failed_polls = 0;
 function update_stats() {
     $.getJSON( "progress.json", function( json ) {
+            failed_polls = 0;
             var total = json.total;
             console.log('Updating stats.. Unidentified now ' + json.unidentified );
             $('#processed').html(json.processed).width(100*json.processed/total+'%');
@@ -5614,6 +5617,16 @@ function update_stats() {
         }).fail(function( jqxhr, text_status, error ) {
               var err = text_status + ', ' + error;
               console.log( "Request Failed: " + err);
+              // When identification ends this server stops, and every later poll fails (nginx
+              // answers 502). Poll once more, so one slow or lost answer does not move the page,
+              // then open the site's page for this port, which says how identification ended.
+              // Only under /importer/<port>/, since a page at this server's own address has none.
+              failed_polls++;
+              if (failed_polls < 2) {
+                  repeater = setTimeout(update_stats, 5000);
+              } else if (window.location.pathname.indexOf('/importer/' + importer_port + '/') == 0) {
+                  window.location.replace('/importer/port/' + importer_port + '/?ended=1');
+              }
         });
 }
 $( document ).ready(function() {
