@@ -683,6 +683,18 @@ def reaction_matches_formulas(reaction, reactant_formulas):
     else:
         return False
 
+def votes_link(chemkin_label):
+    """
+    The link to the votes of one CHEMKIN species. The votes pages show a page of species at a
+    time, so votes2.html finds the page that has this species and the fragment scrolls to it.
+    """
+    label = urllib.parse.quote(chemkin_label)
+    return "votes2.html?species={0}#{0}".format(label)
+
+
+VotesPage = collections.namedtuple('VotesPage', 'labels number pages page_of')
+
+
 def get_relative_referer(default="votes2.html"):
     """
     Get the referer URL as a relative path (just filename + query).
@@ -4334,7 +4346,7 @@ $('#copied_count').html("("+json.copied+")");
                 output.append("<td>{img}</td>".format(img=img(rmg_spec)))
                 output.append('<td style="border-top: 1px solid black;">{libs}</td>'.format(libs=libs))
                 if chemkin_label in self.votes :
-                    output.append("<td><a href='votes2.html#{0}'>check votes</a></td>".format(urllib.parse.quote(chemkin_label)))
+                    output.append("<td><a href='{0}'>check votes</a></td>".format(votes_link(chemkin_label)))
                 else:
                     output.append("<td>No votes yet.</td>")
                 output.append("<td><a href='confirmthermomatch.html?ck_label={ckl}&rmg_name={rmgl}'>confirm</a></td>".format(ckl=urllib.parse.quote(chemkin_label), rmgl=urllib.parse.quote(str(rmg_spec))))
@@ -4367,7 +4379,7 @@ $('#copied_count').html("("+json.copied+")");
                 output.append("<td>{label}</td>".format(label=chemkin_label))
                 output.append("<td>{img}</td>".format(img=img(rmg_spec)))
                 if chemkin_label in self.votes :
-                    output.append("<td><a href='votes2.html#{0}'>check votes</a></td>".format(urllib.parse.quote(chemkin_label)))
+                    output.append("<td><a href='{0}'>check votes</a></td>".format(votes_link(chemkin_label)))
                 else:
                     output.append("<td>No votes yet.</td>")
 
@@ -4492,7 +4504,7 @@ $('#copied_count').html("("+json.copied+")");
                         why = "{0} has this structure as its tentative match".format(esc(conflict['label']))
                     else:
                         why = "it was cleared"
-                    why += " (<a href='votes2.html#{0}'>votes</a>)".format(urllib.parse.quote(label))
+                    why += " (<a href='{0}'>votes</a>)".format(votes_link(label))
                     picture = "{0}<br><small>{1}</small>".format(img(rmg_species), esc(smiles.get(candidate.key, '')))
                     link = "<a href='confirmcopied.html?ck_label={0}&key={1}'>confirm</a>".format(
                         urllib.parse.quote(label), urllib.parse.quote(candidate.key))
@@ -4584,8 +4596,8 @@ $('#copied_count').html("("+json.copied+")");
                     ckl=urllib.parse.quote(chemkin_label),
                     rmgl=urllib.parse.quote(str(rmg_spec))))
             output.append(
-                "<td><a href='votes2.html#{label}'>check {num} votes</a></td>".format(
-                    label=urllib.parse.quote(chemkin_label),
+                "<td><a href='{link}'>check {num} votes</a></td>".format(
+                    link=votes_link(chemkin_label),
                     num=len(self.votes[chemkin_label].get(rmg_spec, [])))
                 if chemkin_label in self.votes else "<td>No votes yet.</td>")
             if username:
@@ -4748,8 +4760,8 @@ $('#copied_count').html("("+json.copied+")");
                     "<td>Tentative match. <a href='confirm.html?ck_label={ckl}&rmg_label={rmgl}'>confirm</a> / ".format(
                         ckl=urllib.parse.quote(chemkin_label),
                         rmgl=urllib.parse.quote(str(rmg_spec))))
-                votes = "/ <a href='votes2.html#{0}'>check votes</a>".format(
-                    urllib.parse.quote(chemkin_label)) if chemkin_label in self.votes else "No votes yet. "
+                votes = "/ <a href='{0}'>check votes</a>".format(
+                    votes_link(chemkin_label)) if chemkin_label in self.votes else "No votes yet. "
                 output.append(
                     "<a href='edit.html?ck_label={ckl}&smiles={smi}'>edit</a> {votes}</td></tr>".format(
                         ckl=urllib.parse.quote(chemkin_label),
@@ -4767,7 +4779,7 @@ $('#copied_count').html("("+json.copied+")");
             <td><input type=submit></td>
             </form>
             """.format(lab=chemkin_label))
-                votes = "<a href='votes2.html#{0}'>check votes</a> / ".format(urllib.parse.quote(chemkin_label)) if chemkin_label in self.votes else "No votes yet. "
+                votes = "<a href='{0}'>check votes</a> / ".format(votes_link(chemkin_label)) if chemkin_label in self.votes else "No votes yet. "
                 output.append("<td>Unknown species. {votes} <a href='propose.html?ck_label={ckl}'>propose match</a></td></tr>".format(ckl=urllib.parse.quote(chemkin_label), votes=votes))
         output.extend(['</table>', self.html_tail])
         return ('\n'.join(output))
@@ -4912,8 +4924,80 @@ $('#copied_count').html("("+json.copied+")");
         output.append(self.html_tail)
         return '\n'.join(output)
     
+    # Species per page in the votes views. On PCI2013/353-Malewicki (426 species with votes) the
+    # whole table was 2.5 MB with 1,596 different species drawings, so the browser asked the
+    # importer for about 1,600 images at a time.
+    VOTES_PER_PAGE = 20
+
+    def _votes_page(self, votes, controversy, page=None, species=None):
+        """
+        Choose the CHEMKIN species that one page of a votes view shows. They are sorted by their
+        number of votes, most first, then by label, so that a species stays on the same page from
+        one request to the next. `species` picks the page that has that species; otherwise `page`
+        is the page number, which is kept inside the range.
+        """
+        order = sorted(votes.keys(), key=lambda label: (-controversy[label], label))
+        per_page = self.VOTES_PER_PAGE
+        pages = max(1, (len(order) + per_page - 1) // per_page)
+        page_of = {label: i // per_page + 1 for i, label in enumerate(order)}
+        if species in page_of:
+            number = page_of[species]
+        else:
+            try:
+                number = int(page)
+            except (TypeError, ValueError):
+                number = 1
+            number = min(max(number, 1), pages)
+        start = (number - 1) * per_page
+        return VotesPage(order[start:start + per_page], number, pages, page_of)
+
+    def _votes_pager(self, view, votes_page):
+        """Links to the other pages of a votes view (votes.html or votes2.html)."""
+        number, pages = votes_page.number, votes_page.pages
+        if pages == 1:
+            return ''
+
+        def link(n, text):
+            return "<a href='{0}?page={1}'>{2}</a>".format(view, n, text)
+        links = []
+        if number > 1:
+            links += [link(1, 'first'), link(number - 1, 'previous')]
+        for n in range(max(1, number - 3), min(pages, number + 3) + 1):
+            links.append('<b>{0}</b>'.format(n) if n == number else link(n, n))
+        if number < pages:
+            links += [link(number + 1, 'next'), link(pages, 'last')]
+        return "<p class='legend'>Page {0} of {1}. {2}</p>".format(number, pages, ' '.join(links))
+
+    def _votes_navigation(self, view, votes_page, species=None):
+        """
+        The top of a votes view. It says which species the page shows, has a box to go to the
+        page of one species, and has the page links.
+        """
+        total = len(votes_page.page_of)
+        first = (votes_page.number - 1) * self.VOTES_PER_PAGE
+        output = ["<p class='legend'>{0} species have votes. They are sorted by their number of votes, "
+                  "most first. This page shows species {1} to {2}.</p>".format(
+                      total, min(first + 1, total), first + len(votes_page.labels))]
+        if species and species not in votes_page.page_of:
+            output.append("<p class='legend'>{0} has no votes now. It may be identified already.</p>".format(
+                html.escape(species)))
+        output.append(
+            "<form class='legend' method='get' action='{0}'>Go to a species: "
+            "<input name='species' list='votes-species' size='16'> <input type='submit' value='Show'>"
+            "<datalist id='votes-species'>{1}</datalist></form>".format(
+                view, ''.join("<option value='{0}'>".format(html.escape(label, quote=True))
+                              for label in votes_page.page_of)))
+        if species in votes_page.page_of:
+            # The box sends no fragment, so scroll to the species here
+            output.append("<script>document.addEventListener('DOMContentLoaded', function () {{"
+                          " var target = document.getElementById({0});"
+                          " if (target && !location.hash) {{ target.scrollIntoView(); }} }});</script>".format(
+                              json.dumps(species).replace('<', '\\u003c')))
+        output.append(self._votes_pager(view, votes_page))
+        return '\n'.join(output)
+
     @cherrypy.expose
-    def votes2_html(self):
+    def votes2_html(self, page=None, species=None):
         votes = self.votes.copy()
         img = self._img
         chemkin_controversy = dict((label, 0) for label in votes.keys())
@@ -4942,7 +5026,9 @@ $('#copied_count').html("("+json.copied+")");
         output = [self.html_head()]
         output.append("<h1>Votes Tables</h1>")
         output.append(self.NAME_COLOURS)
-        for chemkin_label in sorted(chemkin_controversy.keys(), key=lambda label:-chemkin_controversy[label]):
+        votes_page = self._votes_page(votes, chemkin_controversy, page, species)
+        output.append(self._votes_navigation('votes2.html', votes_page, species))
+        for chemkin_label in votes_page.labels:
             output.append("<hr id='{0}' />".format(chemkin_label))
             if chemkin_label in labels_waiting_to_process:
                 output.append("<h2>{0} has just been identified but not yet processed.</h2>".format(chemkin_label))
@@ -5147,7 +5233,9 @@ $('#copied_count').html("("+json.copied+")");
                     elif token == chemkin_label:
                         token = "<span class='unid'>{0}</span>".format(token)
                     elif token in votes:
-                        token = "<a href='#{0}' class='species'>{0}</a>".format(token)
+                        on_this_page = votes_page.page_of[token] == votes_page.number
+                        token = "<a href='{0}' class='species'>{1}</a>".format(
+                            '#' + token if on_this_page else votes_link(token), token)
                     reaction_string.append(token)
                 reaction_string = ' '.join(reaction_string)
                 
@@ -5163,11 +5251,12 @@ $('#copied_count').html("("+json.copied+")");
                 output.append("</tr>")
             output.append("</table>")
 
+        output.append(self._votes_pager('votes2.html', votes_page))
         output.append(self.html_tail)
         return '\n'.join(output)
 
     @cherrypy.expose
-    def votes_html(self):
+    def votes_html(self, page=None, species=None):
         votes = self.votes.copy()
         img = self._img
         chemkin_controversy = dict((label, 0) for label in votes.keys())
@@ -5190,7 +5279,9 @@ $('#copied_count').html("("+json.copied+")");
         output = [self.html_head()]
         output.append("<h1>Votes</h1>")
         output.append(self.NAME_COLOURS)
-        for chemkin_label in sorted(chemkin_controversy.keys(), key=lambda label:-chemkin_controversy[label]):
+        votes_page = self._votes_page(votes, chemkin_controversy, page, species)
+        output.append(self._votes_navigation('votes.html', votes_page, species))
+        for chemkin_label in votes_page.labels:
             output.append("<hr id='{0}' />".format(chemkin_label))
             if chemkin_label in labels_waiting_to_process:
                 output.append("<h2>{0} has just been identified but not yet processed.</h2>".format(chemkin_label))
@@ -5235,6 +5326,7 @@ $('#copied_count').html("("+json.copied+")");
                     else:
                         output.append("<tr><td>{0}</td><td> {1!s}</td></tr>".format(n + 1, rxn))
                 output.append("</table>")
+        output.append(self._votes_pager('votes.html', votes_page))
         output.append(self.html_tail)
         return '\n'.join(output)
 
@@ -5675,7 +5767,11 @@ def run_cherry_py_server(args):
         'log.error_file': os.path.join(args.output_directory,
                                        'CherryPyError.log'),
         'log.access_file': '',
-        'log.screen': False
+        'log.screen': False,
+        # A page of species drawings asks for many images at once, and nginx passes each request
+        # on its own connection. With the default backlog of 5, the operating system refused most
+        # of them while mm.main() held the GIL (1,442 of 1,596 in a test).
+        'server.socket_queue_size': 128,
     })
 
     # Species images under /img are served (and drawn on demand) by mm.img
